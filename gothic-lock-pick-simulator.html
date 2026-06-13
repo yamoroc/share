@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>撬锁模拟器</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a;
+    --txt:#e6e8ec; --mut:#9aa1ad; --acc:#4f9dff; --good:#3ddc84; --bad:#ff5d5d;
+    --hole:#2a2f3a; --goal:#3a4a35; --cur:#4f9dff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.55 -apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+  h1{font-size:18px;margin:0}
+  h2{font-size:14px;margin:0 0 10px;color:var(--mut);font-weight:600;letter-spacing:.5px}
+  .wrap{max-width:920px;margin:0 auto;padding:18px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+  .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .between{justify-content:space-between}
+  button{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer;font-size:13px}
+  button:hover{border-color:var(--acc)}
+  button.primary{background:var(--acc);border-color:var(--acc);color:#06101f;font-weight:600}
+  button.ghost{background:transparent}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  input,select{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:13px}
+  input[type=number]{width:64px}
+  .radio{display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none}
+  .radio input{cursor:pointer}
+  .muted{color:var(--mut)}
+  .leaf{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px dashed var(--line)}
+  .leaf:last-child{border-bottom:none}
+  .leaf .name{width:58px;font-weight:600;flex:none}
+  .holes{display:flex;gap:4px}
+  .hole{width:30px;height:30px;border-radius:7px;background:var(--hole);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--mut);position:relative;transition:background .15s,transform .15s;cursor:pointer}
+  .hole:hover{outline:1px solid var(--acc);color:var(--txt)}
+  .hole.goal{background:var(--goal)}
+  .hole.cur{background:var(--cur);color:#06101f;font-weight:700;transform:scale(1.08)}
+  .hole.cur.goal{background:var(--good)}
+  .arrowbtn{width:30px;height:30px;padding:0;font-size:15px;line-height:1}
+  .pill{display:inline-block;padding:1px 7px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);font-size:12px}
+  .pill.l{color:#ffd479}.pill.r{color:#7fd1ff}
+  #log{font-family:ui-monospace,Menlo,monospace;font-size:12px;white-space:pre-wrap;min-height:20px;color:var(--mut)}
+  .ruleitem{display:flex;align-items:center;gap:8px;padding:6px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;margin-top:6px;font-size:13px}
+  .ruleitem .x{margin-left:auto;color:var(--bad);cursor:pointer;border:none;background:none;font-size:15px}
+  .ok{color:var(--good)} .err{color:var(--bad)}
+  ol.steps{margin:6px 0 0;padding-left:22px}
+  ol.steps li{padding:3px 0;border-bottom:1px dashed var(--line)}
+  ol.steps li.active{background:rgba(79,157,255,.12);border-radius:6px}
+  .tag{font-size:11px;color:var(--mut)}
+  .sep{height:1px;background:var(--line);margin:12px 0}
+  .hint{font-size:12px;color:var(--mut);margin-top:6px}
+  .statebadge{font-weight:700}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="panel row between">
+    <h1>🔓 撬锁模拟器</h1>
+    <div class="row">
+      <span class="muted">叶片数</span>
+      <input id="leafCount" type="number" min="1" max="9" value="5">
+      <button id="buildBtn" class="primary">建立锁</button>
+    </div>
+  </div>
+
+  <!-- 叶片状态 -->
+  <div class="panel">
+    <div class="row between">
+      <h2>叶片状态 · 撬锁器位置</h2>
+      <span id="solvedBadge" class="statebadge"></span>
+    </div>
+    <div id="leaves"></div>
+    <div class="sep"></div>
+    <div class="row">
+      <button id="allMid">全部归位(第4洞)</button>
+      <button id="shuffle">随机打乱</button>
+      <span class="hint">直接点某个洞 = 把撬锁器设到该洞（不触发联动）；↔ 箭头 = 实际拨动（触发联动，用于探测）。</span>
+    </div>
+    <div id="log"></div>
+  </div>
+
+  <!-- 联动规则 -->
+  <div class="panel">
+    <h2>联动规则（同向 / 反向，自动镜像对称）</h2>
+    <div class="row">
+      <span class="muted">当 拨</span>
+      <select id="rSrc"></select>
+      <span class="muted">带动</span>
+      <select id="rTgt"></select>
+      <label class="radio"><input type="radio" name="rdir" value="same" checked> 同向</label>
+      <label class="radio"><input type="radio" name="rdir" value="opp"> 反向</label>
+      <button id="addRule" class="primary">添加</button>
+      <button id="clearRules" class="ghost">清空全部</button>
+    </div>
+    <div id="rules"></div>
+    <div class="hint">「同向」= 被带动叶片的洞与被拨叶片的洞朝同一方向移动；「反向」= 相反。方向对称，正反拨都自动成立，无需重复录。同一来源可带动多个目标，逐条添加。</div>
+  </div>
+
+  <!-- 求解 -->
+  <div class="panel">
+    <div class="row between">
+      <h2>求解（目标：所有叶片停在第4洞）</h2>
+      <div class="row">
+        <button id="solveBtn" class="primary">求最短解法</button>
+        <button id="playBtn" disabled>▶ 单步播放</button>
+        <button id="stopBtn" class="ghost" disabled>停止</button>
+      </div>
+    </div>
+    <div id="solveInfo" class="muted">点击「求最短解法」从当前局面计算到全部第4洞的最少步骤。</div>
+    <ol id="steps" class="steps"></ol>
+  </div>
+
+  <div class="hint">数据自动保存在浏览器本地（localStorage），关闭重开仍在。</div>
+</div>
+
+<script>
+"use strict";
+/* ===================== 模型 =====================
+ 状态: pos[] 每个叶片位置, 内部 0..6 (显示 1..7), 目标 index=3 (第4洞)
+ 动作: (leaf, dir)  dir: 'L'=-1, 'R'=+1
+ 联动: 规则 {src,tgt,same}  same=true 同向(+1) / false 反向(-1)
+       对称: 拨 src 实际方向 d 时, tgt 位移 = sign*d, sign = same?+1:-1
+       (兼容旧格式 {src,srcDir,tgt,tgtDir}, 由 linkSame 归一)
+       只触发一层; 幅度固定 1 格
+ 损坏: 任一叶片(含被联动)越过 [0,6] 边界 => 损坏, 该动作非法
+*/
+const GOAL = 3; // 第4洞 (0-indexed)
+const DIRV = d => d === 'L' ? -1 : 1;
+// 联动符号: same=同向(+1) / 反向(-1)。兼容旧数据(srcDir/tgtDir)。
+const linkSame = lk => ('same' in lk) ? lk.same : (lk.srcDir === lk.tgtDir);
+
+let S = { leaves: 5, pos: [], links: [] };
+
+/* ---- 持久化 ---- */
+function save(){ try{ localStorage.setItem('lockpick', JSON.stringify(S)); }catch(e){} }
+function load(){
+  try{
+    const r = JSON.parse(localStorage.getItem('lockpick'));
+    if(r && r.leaves>=1 && r.leaves<=9 && Array.isArray(r.pos)){
+      if(Array.isArray(r.links))           // 迁移旧格式 srcDir/tgtDir → same
+        r.links = r.links.map(lk => ({src:lk.src, tgt:lk.tgt, same:linkSame(lk)}));
+      S = r; return true;
+    }
+  }catch(e){}
+  return false;
+}
+
+/* ---- 核心: 计算一次拨动的位移 ----
+   返回 {deltas:[], moved:[{leaf,dir}], ok, broken:[leaf...]} */
+function computeMove(pos, leaf, dir){
+  const n = pos.length;
+  const d = DIRV(dir);
+  const deltas = new Array(n).fill(0);
+  deltas[leaf-1] += d;                       // 被拨叶片
+  for(const lk of S.links){                  // 一层联动
+    if(lk.src === leaf){
+      const sign = linkSame(lk) ? 1 : -1;
+      deltas[lk.tgt-1] += sign * d;
+    }
+  }
+  const broken = [];
+  for(let i=0;i<n;i++){
+    if(deltas[i] !== 0){
+      const np = pos[i] + deltas[i];
+      if(np < 0 || np > 6) broken.push(i+1);
+    }
+  }
+  const moved = [];
+  for(let i=0;i<n;i++) if(deltas[i]!==0) moved.push({leaf:i+1, dir: deltas[i]<0?'L':'R'});
+  return { deltas, moved, ok: broken.length===0, broken };
+}
+
+/* ===================== 求解 (双向 BFS) ===================== */
+function buildSolver(){
+  const n = S.leaves;
+  const pow = [1]; for(let i=1;i<=n;i++) pow[i] = pow[i-1]*7;
+  // 预处理: 每个源叶片的联动 [{tgt, sign}]
+  const linkBySrc = Array.from({length:n+1}, ()=>[]);
+  for(const lk of S.links) linkBySrc[lk.src].push({tgt:lk.tgt, sign:(linkSame(lk)?1:-1)});
+
+  function encode(arr){ let c=0; for(let i=0;i<n;i++) c+=arr[i]*pow[i]; return c; }
+  function decode(c){ const a=new Array(n); for(let i=0;i<n;i++){ a[i]=c%7; c=(c-a[i])/7; } return a; }
+
+  // 邻居: 返回 [{code, leaf, dir}]
+  function neighbors(code){
+    const a = decode(code);
+    const out = [];
+    for(let leaf=1; leaf<=n; leaf++){
+      for(const dir of ['L','R']){
+        const d = DIRV(dir);
+        // 直接构造新数组并判边界
+        let ok = true;
+        const b = a.slice();
+        let np = b[leaf-1]+d;
+        if(np<0||np>6){ ok=false; }
+        else b[leaf-1]=np;
+        if(ok){
+          for(const {tgt,sign} of linkBySrc[leaf]){
+            np = b[tgt-1] + sign*d;
+            // 注意: 用原始 a 的目标值更稳妥(被拨叶片≠目标), tgt 不会等于 leaf(UI禁止)
+            if(np<0||np>6){ ok=false; break; }
+            b[tgt-1]=np;
+          }
+        }
+        if(ok) out.push({code:encode(b), leaf, dir});
+      }
+    }
+    return out;
+  }
+  return { n, encode, decode, neighbors };
+}
+
+function solve(){
+  const slv = buildSolver();
+  const start = slv.encode(S.pos);
+  const goalArr = new Array(slv.n).fill(GOAL);
+  const goal = slv.encode(goalArr);
+  if(start === goal) return { actions: [], nodes: 1 };
+
+  const NODE_CAP = 4_000_000;
+  const fwd = new Map([[start,{prev:null,act:null}]]);
+  const bwd = new Map([[goal,{prev:null,act:null}]]);
+  let fFront = [start], bFront = [goal];
+  let nodes = 2, meet = -1;
+
+  const inv = a => ({leaf:a.leaf, dir: a.dir==='L'?'R':'L'});
+
+  function expand(front, self, other, isFwd){
+    const next = [];
+    for(const s of front){
+      for(const nb of slv.neighbors(s)){
+        if(self.has(nb.code)) continue;
+        self.set(nb.code, {prev:s, act:{leaf:nb.leaf, dir:nb.dir}});
+        nodes++;
+        if(other.has(nb.code)){ meet = nb.code; return {next, done:true}; }
+        next.push(nb.code);
+        if(nodes > NODE_CAP) return {next, done:true, cap:true};
+      }
+    }
+    return {next, done:false};
+  }
+
+  let capped = false;
+  while(fFront.length && bFront.length && meet<0){
+    // 扩展较小的前沿
+    let r;
+    if(fFront.length <= bFront.length){ r = expand(fFront, fwd, bwd, true); fFront = r.next; }
+    else { r = expand(bFront, bwd, fwd, false); bFront = r.next; }
+    if(r.cap){ capped = true; break; }
+    if(r.done) break;
+  }
+
+  if(meet < 0){
+    if(capped) return { error: 'cap', nodes };
+    return { error: 'unreachable', nodes };
+  }
+
+  // 重建前半段 start -> meet
+  const fa = [];
+  let cur = meet;
+  while(fwd.get(cur).prev !== null){ const e = fwd.get(cur); fa.unshift(e.act); cur = e.prev; }
+  // 重建后半段 meet -> goal (用逆动作)
+  const ba = [];
+  cur = meet;
+  while(bwd.get(cur).prev !== null){ const e = bwd.get(cur); ba.push(inv(e.act)); cur = e.prev; }
+
+  return { actions: fa.concat(ba), nodes };
+}
+
+/* ===================== 渲染 ===================== */
+const $ = id => document.getElementById(id);
+const dirCN = d => d==='L' ? '左 ←' : '右 →';
+const dirPill = d => `<span class="pill ${d==='L'?'l':'r'}">${d==='L'?'←左':'右→'}</span>`;
+const flipDir = d => d==='L' ? 'R' : 'L';   // 撬锁器拨动方向 = 洞移动方向的反向
+
+function isSolved(){ return S.pos.every(p => p === GOAL); }
+
+function renderLeaves(){
+  const box = $('leaves'); box.innerHTML='';
+  for(let idx = S.pos.length - 1; idx >= 0; idx--){   // UI 顺序: n 在上, 1 在下
+    const p = S.pos[idx];
+    const leaf = idx+1;
+    const el = document.createElement('div'); el.className='leaf';
+    let holes='';
+    for(let h=0;h<7;h++){
+      const cls = ['hole']; if(h===GOAL) cls.push('goal'); if(h===p) cls.push('cur');
+      holes += `<div class="${cls.join(' ')}" data-leaf="${leaf}" data-pos="${h}" title="设到第${h+1}洞">${h+1}</div>`;
+    }
+    el.innerHTML = `
+      <span class="name">叶片${leaf}</span>
+      <button class="arrowbtn" data-act="L" data-leaf="${leaf}" title="向左拨">←</button>
+      <div class="holes">${holes}</div>
+      <button class="arrowbtn" data-act="R" data-leaf="${leaf}" title="向右拨">→</button>`;
+    box.appendChild(el);
+  }
+  box.querySelectorAll('button[data-act]').forEach(b=>{
+    b.onclick = ()=> actuate(+b.dataset.leaf, b.dataset.act);
+  });
+  box.querySelectorAll('.hole').forEach(h=>{
+    h.onclick = ()=>{ const leaf=+h.dataset.leaf, pos=+h.dataset.pos; S.pos[leaf-1]=pos; afterChange('设置 叶片'+leaf+' → 第'+(pos+1)+'洞（未触发联动）'); };
+  });
+  const badge = $('solvedBadge');
+  if(isSolved()){ badge.textContent='✅ 已解开'; badge.className='statebadge ok'; }
+  else { badge.textContent='🔒 未解开'; badge.className='statebadge muted'; }
+}
+
+function renderRuleSelects(){
+  const n = S.leaves;
+  const mk = sel => { sel.innerHTML=''; for(let i=1;i<=n;i++){ const o=document.createElement('option'); o.value=i; o.textContent='叶片'+i; sel.appendChild(o);} };
+  mk($('rSrc')); mk($('rTgt'));
+  if(n>=2) $('rTgt').value = 2;
+}
+
+function renderRules(){
+  const box = $('rules'); box.innerHTML='';
+  if(S.links.length===0){ box.innerHTML='<div class="hint">暂无联动规则。</div>'; return; }
+  S.links.forEach((lk,i)=>{
+    const same = linkSame(lk);
+    const tag = same ? '<span class="pill r">同向</span>' : '<span class="pill l">反向</span>';
+    const d = document.createElement('div'); d.className='ruleitem';
+    d.innerHTML = `<span>拨 <b>叶片${lk.src}</b> ⟶ 带动 叶片<b>${lk.tgt}</b> ${tag}</span>
+      <button class="x" title="删除">✕</button>`;
+    d.querySelector('.x').onclick = ()=>{ S.links.splice(i,1); save(); renderRules(); clearSteps(); };
+    box.appendChild(d);
+  });
+}
+
+/* ---- 探测: 实际拨动 ---- */
+function actuate(leaf, dir){
+  const res = computeMove(S.pos, leaf, dir);
+  if(!res.ok){
+    log(`❌ 损坏！拨 叶片${leaf} 向${dirCN(dir)} 会把 叶片${res.broken.join('、')} 推出边缘。动作未执行。`, 'err');
+    flashBroken(res.broken);
+    return;
+  }
+  for(let i=0;i<S.pos.length;i++) S.pos[i] += res.deltas[i];
+  const others = res.moved.filter(m=>m.leaf!==leaf);
+  let msg = `拨 叶片${leaf} 向${dirCN(dir)}`;
+  if(others.length) msg += '　联动：' + others.map(m=>`叶片${m.leaf}→${m.dir==='L'?'左':'右'}`).join('，');
+  else msg += '（无联动）';
+  afterChange(msg);
+}
+
+function flashBroken(leaves){
+  const rows = $('leaves').children;
+  leaves.forEach(l=>{
+    const holes = rows[l-1].querySelectorAll('.hole');
+    holes.forEach(h=>{ h.style.background='var(--bad)'; });
+    setTimeout(()=>renderLeaves(), 320);
+  });
+}
+
+function afterChange(msg){ save(); renderLeaves(); if(msg) log(msg); clearSteps(); }
+function log(t, cls){ const l=$('log'); l.textContent=t; l.className=cls||''; }
+function clearSteps(){ $('steps').innerHTML=''; $('playBtn').disabled=true; lastSolution=null; }
+
+/* ===================== 事件 ===================== */
+function build(){
+  let n = Math.max(1, Math.min(9, +$('leafCount').value||1));
+  S.leaves = n;
+  const old = S.pos.slice();
+  S.pos = new Array(n).fill(GOAL).map((v,i)=> old[i]!==undefined ? old[i] : GOAL);
+  S.pos.length = n;
+  S.links = S.links.filter(lk => lk.src<=n && lk.tgt<=n && lk.src!==lk.tgt);
+  save(); renderAll(); log('已建立 '+n+' 叶片的锁。');
+}
+
+function renderAll(){ $('leafCount').value=S.leaves; renderLeaves(); renderRuleSelects(); renderRules(); }
+
+$('buildBtn').onclick = build;
+$('allMid').onclick = ()=>{ S.pos = new Array(S.leaves).fill(GOAL); afterChange('全部归位到第4洞。'); };
+$('shuffle').onclick = ()=>{
+  // 从全4出发做随机合法拨动, 保证可解
+  S.pos = new Array(S.leaves).fill(GOAL);
+  let tries = 12 + S.leaves*3;
+  for(let k=0;k<tries;k++){
+    const leaf = 1 + Math.floor(Math.random()*S.leaves);
+    const dir = Math.random()<0.5 ? 'L' : 'R';
+    const res = computeMove(S.pos, leaf, dir);
+    if(res.ok) for(let i=0;i<S.pos.length;i++) S.pos[i]+=res.deltas[i];
+  }
+  afterChange(isSolved()? '打乱后恰好仍是全4，再试一次「随机打乱」。' : '已随机打乱（保证可解）。');
+};
+
+$('addRule').onclick = ()=>{
+  const src=+$('rSrc').value, tgt=+$('rTgt').value;
+  const same = document.querySelector('input[name=rdir]:checked').value === 'same';
+  if(src===tgt){ log('来源与目标不能是同一叶片。','err'); return; }
+  if(S.links.some(l=>l.src===src && l.tgt===tgt)){ log(`叶片${src}→叶片${tgt} 的联动已存在（自动镜像，无需重复）。`,'err'); return; }
+  S.links.push({src,tgt,same});
+  save(); renderRules(); clearSteps(); log(`已添加：拨 叶片${src} 带动 叶片${tgt}（${same?'同向':'反向'}）`);
+};
+$('clearRules').onclick = ()=>{ if(S.links.length && confirm('清空所有联动规则？')){ S.links=[]; save(); renderRules(); clearSteps(); } };
+
+/* ---- 求解 + 播放 ---- */
+let lastSolution = null;
+let playTimer = null, playIdx = 0;
+
+$('solveBtn').onclick = ()=>{
+  clearSteps();
+  if(isSolved()){ $('solveInfo').innerHTML='<span class="ok">当前已是全部第4洞，无需操作。</span>'; return; }
+  $('solveInfo').textContent='计算中…';
+  setTimeout(()=>{
+    const t0 = performance.now();
+    const r = solve();
+    const ms = Math.round(performance.now()-t0);
+    if(r.error==='unreachable'){ $('solveInfo').innerHTML=`<span class="err">无解：当前联动规则下，从此局面无法让所有叶片都到第4洞。</span>　<span class="tag">探索 ${r.nodes} 状态 / ${ms}ms</span>`; return; }
+    if(r.error==='cap'){ $('solveInfo').innerHTML=`<span class="err">状态空间过大，未在上限内求出（请减少叶片或检查规则）。</span>`; return; }
+    lastSolution = r.actions;
+    renderSteps(r.actions);
+    $('solveInfo').innerHTML = `<span class="ok">最短 ${r.actions.length} 步</span>　<span class="tag">探索 ${r.nodes} 状态 / ${ms}ms</span>　— 「拨」方向已按撬锁器实际拨动方向显示（与洞移动相反）；括号内联动箭头为洞的移动方向。点「▶ 单步播放」可在上方实时执行。`;
+    $('playBtn').disabled = false;
+  }, 20);
+};
+
+function renderSteps(actions){
+  // 预演每步, 标注联动
+  const ol = $('steps'); ol.innerHTML='';
+  const sim = S.pos.slice();
+  actions.forEach((a,i)=>{
+    const res = computeMove(sim, a.leaf, a.dir);
+    for(let k=0;k<sim.length;k++) sim[k]+=res.deltas[k];
+    const others = res.moved.filter(m=>m.leaf!==a.leaf);
+    const link = others.length ? '　<span class="tag">联动 '+others.map(m=>`叶片${m.leaf}${m.dir==='L'?'←':'→'}`).join(' ')+'</span>' : '';
+    const li = document.createElement('li');
+    li.innerHTML = `拨 <b>叶片${a.leaf}</b> 向 ${dirPill(flipDir(a.dir))}${link} <span class="tag">→ [${sim.map(x=>x+1).join(',')}]</span>`;
+    ol.appendChild(li);
+  });
+}
+
+$('playBtn').onclick = ()=>{
+  if(!lastSolution || !lastSolution.length) return;
+  if(playTimer){ return; }
+  playIdx = 0;
+  $('playBtn').disabled = true; $('stopBtn').disabled = false;
+  const lis = $('steps').children;
+  playTimer = setInterval(()=>{
+    if(playIdx >= lastSolution.length){ stopPlay(); log('✅ 播放完成，已解开。','ok'); return; }
+    const a = lastSolution[playIdx];
+    const res = computeMove(S.pos, a.leaf, a.dir);
+    for(let k=0;k<S.pos.length;k++) S.pos[k]+=res.deltas[k];
+    save(); renderLeaves();
+    Array.from(lis).forEach(li=>li.classList.remove('active'));
+    if(lis[playIdx]) lis[playIdx].classList.add('active');
+    playIdx++;
+  }, 650);
+};
+$('stopBtn').onclick = stopPlay;
+function stopPlay(){ if(playTimer){ clearInterval(playTimer); playTimer=null; } $('stopBtn').disabled=true; $('playBtn').disabled = !(lastSolution&&lastSolution.length); }
+
+/* ---- 启动 ---- */
+if(!load()){ S = { leaves:5, pos:new Array(5).fill(GOAL), links:[] }; }
+if(!S.pos || S.pos.length!==S.leaves) S.pos = new Array(S.leaves).fill(GOAL);
+renderAll();
+</script>
+</body>
+</html>
